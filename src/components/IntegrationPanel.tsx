@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AppState } from '../types';
 import { fetchFromAppsScript, writeToAppsScript } from '../lib/appsScript';
 import { sanitizeAppState, mergeRemoteMembersWithLocal } from '../lib/database';
@@ -20,6 +20,11 @@ interface IntegrationPanelProps {
 
 export default function IntegrationPanel({ state, onChangeState, onRefresh, syncLoading, isServerConnected = false }: IntegrationPanelProps) {
   const [appsScriptUrlInput, setAppsScriptUrlInput] = useState(state.appsScriptUrl || '');
+  useEffect(() => {
+    if (state.appsScriptUrl) {
+      setAppsScriptUrlInput(state.appsScriptUrl);
+    }
+  }, [state.appsScriptUrl]);
   const [testLoading, setTestLoading] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [legacyScriptWarning, setLegacyScriptWarning] = useState(false);
@@ -796,7 +801,7 @@ export default function IntegrationPanel({ state, onChangeState, onRefresh, sync
                          </div>
 
                          {/* Option B: Short Link */}
-                         <div className="bg-white/80 p-3 rounded-lg border border-emerald-250 space-y-1.5">
+                         <div className="bg-white/80 p-3 rounded-lg border border-emerald-200 space-y-1.5">
                            <div className="flex items-center justify-between">
                              <label className="block text-[9.5px] font-extrabold text-emerald-950 uppercase tracking-wide">
                                Pilihan 2: Pautan Pendek (Short URL / Sangat Sesuai Untuk WhatsApp)
@@ -837,7 +842,7 @@ export default function IntegrationPanel({ state, onChangeState, onRefresh, sync
                                  type="button"
                                  disabled={shortenLoading}
                                  onClick={() => handleGenerateShortLink(finalShareUrl, guestDomainChoice)}
-                                 className="w-full py-2 bg-emerald-650 hover:bg-emerald-750 disabled:bg-slate-400 text-white font-black text-[10px] uppercase rounded transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
+                                 className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white font-black text-[10px] uppercase rounded transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
                                >
                                  {shortenLoading ? (
                                    <>
@@ -853,7 +858,7 @@ export default function IntegrationPanel({ state, onChangeState, onRefresh, sync
                                </button>
 
                                {shortenError && (
-                                 <div className="bg-rose-50 border border-rose-200 p-2 rounded text-[10px] text-rose-850 font-sans mt-1">
+                                 <div className="bg-rose-50 border border-rose-200 p-2 rounded text-[10px] text-rose-900 font-sans mt-1">
                                    <strong>Gagal jana pautan pendek:</strong> {shortenError}. Anda masih boleh menyalin Pilihan 1 (Pautan Asal) di atas secara manual!
                                  </div>
                                )}
@@ -865,7 +870,7 @@ export default function IntegrationPanel({ state, onChangeState, onRefresh, sync
                    })()}
                   
                   <span className="text-[9px] text-slate-500 font-sans block leading-snug">
-                    *Nota: Sebaik sahaja ahli kariah membuka pautan ini, sistem akan terus mendaftar ke dalam mod <strong>Pelawat (Read-Only)</strong> dan memperoleh senarai <strong>333 nama secara langsung (live)</strong>.
+                    *Nota: Sebaik sahaja ahli kariah membuka pautan ini, sistem akan terus mendaftar ke dalam mod <strong>Pelawat (Read-Only)</strong> dan memperoleh senarai <strong>{state.members?.length || 0} ahli secara langsung (live)</strong>.
                   </span>
                 </div>
               );
@@ -914,13 +919,16 @@ export default function IntegrationPanel({ state, onChangeState, onRefresh, sync
                       Skrip Google Sheets Masih Versi Lama (Tiada Lajur G Tanggungan & H No. Telefon)
                     </span>
                     <p className="text-[11px] leading-relaxed">
-                      Walaupun kolum <strong>G (Tanggungan)</strong> dan <strong>H (No. Telefon)</strong> sudah ada pada helaian Google Sheet anda, Web App yang sedang aktif masih menjalankan kod versi lama. Untuk mengaktifkannya supaya <strong>Google Sheets &amp; Vercel</strong> memaparkan Tanggungan:
+                      Walaupun kolum <strong>G (Tanggungan)</strong> dan <strong>H (No. Telefon)</strong> sudah ada pada helaian Google Sheet anda, Web App pada URL aktif di bawah masih membalas data versi lama (6 lajur):
                     </p>
-                    <ol className="list-decimal pl-4 text-[10.5px] space-y-0.5 font-medium">
-                      <li>Klik <strong>Salin Kod Google Apps Script</strong> di sebelah kanan dan tampal ke dalam <code>Code.gs</code>, kemudian tekan <strong>Save (Ctrl+S)</strong>.</li>
-                      <li>Klik <strong>Deploy &rarr; Manage deployments</strong> (bukan <em>Test deployments</em>).</li>
-                      <li>Klik ikon <strong>Pensel (Edit)</strong> &rarr; tukar <em>Version</em> kepada <strong>New version</strong> &rarr; klik <strong>Deploy</strong>.</li>
-                      <li>Kembali ke sini dan tekan <strong>Muat Naik (Push) Data Tempatan ke Google Sheets</strong>.</li>
+                    <div className="bg-amber-100/80 border border-amber-300 rounded px-2 py-1 font-mono text-[10px] break-all text-amber-950">
+                      {appsScriptUrlInput.trim() || state.appsScriptUrl}
+                    </div>
+                    <ol className="list-decimal pl-4 text-[10.5px] space-y-0.5 font-medium pt-0.5">
+                      <li>Klik <strong>Salin Kod Google Apps Script</strong> di sebelah kanan, padam semua kod lama dalam <code>Code.gs</code>, tampal kod baharu dan tekan <strong>Save (Ctrl+S)</strong>.</li>
+                      <li>Klik <strong>Deploy &rarr; Manage deployments</strong> (<strong>jangan</strong> klik <em>New deployment</em> kecuali anda mahu guna URL baharu).</li>
+                      <li>Klik ikon <strong>Pensel (Edit)</strong> pada deployment yang sama &rarr; pastikan dropdown <em>Version</em> ditukar kepada <strong>New version</strong> &rarr; klik <strong>Deploy</strong>.</li>
+                      <li>(Jika anda tertekan <em>New deployment</em> sebelum ini, salin URL Web App baharu itu ke kotak URL di atas, tekan <strong>Simpan URL</strong>, kemudian tekan <strong>Tolak Data (Push)</strong>.)</li>
                     </ol>
                   </div>
                 </div>
