@@ -17,6 +17,7 @@ import ProfileDashboard from './components/ProfileDashboard';
 import ReportsSummary from './components/ReportsSummary';
 import IntegrationPanel from './components/IntegrationPanel';
 import PenyataKiraKira from './components/PenyataKiraKira';
+import BankTunaiMonthlyChart from './components/BankTunaiMonthlyChart';
 import MaklumatPertubuhan from './components/MaklumatPertubuhan';
 import { ShieldAlert, LogIn, Users, HelpCircle, FileText, CheckCircle2, Lock, ArrowLeft } from 'lucide-react';
 
@@ -831,6 +832,14 @@ function MainApp() {
             <PenyataKiraKira
               state={state}
               onChangeState={handleChangeState}
+              currentRole={currentRole}
+            />
+          )}
+
+          {activeTab === 'graf' && (currentRole === 'admin' || currentRole === 'ajk') && (
+            <BankTunaiMonthlyChart
+              state={state}
+              onNavigate={setActiveTab}
               currentRole={currentRole}
             />
           )}

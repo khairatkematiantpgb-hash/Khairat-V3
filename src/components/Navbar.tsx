@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { AppState } from '../types';
-import { LayoutDashboard, Users, CreditCard, Table, Search, FileText, Settings, LogOut, Database, HelpCircle } from 'lucide-react';
+import { LayoutDashboard, Users, CreditCard, Table, Search, FileText, Settings, LogOut, Database, HelpCircle, BarChart3 } from 'lucide-react';
 
 interface NavbarProps {
   activeTab: string;
@@ -27,6 +27,7 @@ export default function Navbar({ activeTab, onTabChange, state, currentRole, onL
     { id: 'profile', label: 'Dashboard Carian Ahli', icon: Search, role: 'both' },
     { id: 'rumusan', label: 'Rumusan Khairat', icon: FileText, role: 'both' },
     { id: 'kewangan', label: 'Penyata Kira-Kira', icon: Table, role: 'admin' },
+    { id: 'graf', label: 'Graf Bank & Tunai', icon: BarChart3, role: 'admin' },
     { id: 'integrasi', label: 'Integrasi', icon: Settings, role: 'admin' },
   ];
 
@@ -106,7 +107,7 @@ export default function Navbar({ activeTab, onTabChange, state, currentRole, onL
         {tabs.map((tab) => {
           const isAllowed = 
             currentRole === 'admin' || 
-            (currentRole === 'ajk' && (tab.role === 'both' || tab.id === 'kewangan')) ||
+            (currentRole === 'ajk' && (tab.role === 'both' || tab.id === 'kewangan' || tab.id === 'graf')) ||
             (currentRole === 'user' && tab.role === 'both' && tab.id !== 'ledger');
           if (!isAllowed) return null;
 
