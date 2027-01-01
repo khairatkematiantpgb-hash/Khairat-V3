@@ -57,8 +57,8 @@ with zipfile.ZipFile(zip_filepath, 'w', zipfile.ZIP_DEFLATED) as zipf:
         if os.path.isdir(item_path):
             print(f" [+] Menambah direktori : {item}/")
             for root, dirs, files in os.walk(item_path):
-                # Filter out node_modules or dist if accidentally inside
-                dirs[:] = [d for d in dirs if d not in ('node_modules', '.git', 'dist')]
+                # Filter out node_modules, dist, .git, or internal .aistudio directories
+                dirs[:] = [d for d in dirs if d not in ('node_modules', '.git', 'dist', '.aistudio')]
                 for file in files:
                     file_full = os.path.join(root, file)
                     arcname = os.path.relpath(file_full, ROOT_DIR)
