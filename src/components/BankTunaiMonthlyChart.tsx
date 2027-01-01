@@ -97,21 +97,22 @@ export default function BankTunaiMonthlyChart({
       });
   }, [state.kewangan]);
 
+  const currentCalendarYear = new Date().getFullYear();
+
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>();
     bankTunaiTxs.forEach((tx) => yearSet.add(tx.year));
-    if (yearSet.size === 0) {
-      return [new Date().getFullYear()];
-    }
+    yearSet.add(currentCalendarYear);
     return Array.from(yearSet).sort((a, b) => b - a);
-  }, [bankTunaiTxs]);
+  }, [bankTunaiTxs, currentCalendarYear]);
 
   const [selectedYear, setSelectedYear] = useState<number>(() => availableYears[0]);
   const activeYear = availableYears.includes(selectedYear) ? selectedYear : availableYears[0];
 
-  const { chartData, summaryBank, summaryTunai, summaryTotal, latestMonthLabel, hasNegative } = useMemo(() => {
+  const { chartData, summaryBank, summaryTunai, summaryTotal, latestMonthLabel, hasNegative, isOpeningOnly } = useMemo(() => {
     let openBank = 0;
     let openTunai = 0;
+    let hasPriorData = false;
 
     const monthlyNet = Array.from({ length: 12 }, () => ({ bank: 0, tunai: 0 }));
     let lastActiveMonthIdx = -1;
@@ -120,6 +121,7 @@ export default function BankTunaiMonthlyChart({
       const signed = tx.jenisTransaksi === 'masuk' ? tx.amaun : -tx.amaun;
 
       if (tx.year < activeYear) {
+        hasPriorData = true;
         if (tx.kategoriAkaun === 'Bank') openBank += signed;
         else openTunai += signed;
         continue;
@@ -137,6 +139,9 @@ export default function BankTunaiMonthlyChart({
       }
     }
 
+    const isOpeningOnlyYear = lastActiveMonthIdx === -1 && hasPriorData;
+    const effectiveLastMonthIdx = isOpeningOnlyYear ? 0 : lastActiveMonthIdx;
+
     let runningBank = openBank;
     let runningTunai = openTunai;
     let endBank = openBank;
@@ -147,7 +152,7 @@ export default function BankTunaiMonthlyChart({
       runningBank += monthlyNet[idx].bank;
       runningTunai += monthlyNet[idx].tunai;
 
-      if (lastActiveMonthIdx >= 0 && idx <= lastActiveMonthIdx) {
+      if (effectiveLastMonthIdx >= 0 && idx <= effectiveLastMonthIdx) {
         const b = Number(runningBank.toFixed(2));
         const t = Number(runningTunai.toFixed(2));
         endBank = b;
@@ -176,8 +181,9 @@ export default function BankTunaiMonthlyChart({
       summaryBank: endBank,
       summaryTunai: endTunai,
       summaryTotal: Number((endBank + endTunai).toFixed(2)),
-      latestMonthLabel: lastActiveMonthIdx >= 0 ? MONTHS_FULL_MALAY[lastActiveMonthIdx] : '',
-      hasNegative: negFound
+      latestMonthLabel: effectiveLastMonthIdx >= 0 ? MONTHS_FULL_MALAY[effectiveLastMonthIdx] : '',
+      hasNegative: negFound,
+      isOpeningOnly: isOpeningOnlyYear
     };
   }, [bankTunaiTxs, activeYear]);
 
@@ -264,7 +270,11 @@ export default function BankTunaiMonthlyChart({
           <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wide block truncate">
-                {latestMonthLabel ? `Jumlah Setakat ${latestMonthLabel} ${activeYear}` : `Jumlah Tahun ${activeYear}`}
+                {isOpeningOnly
+                  ? `Baki Bawa Hadapan (1 Jan ${activeYear})`
+                  : latestMonthLabel
+                  ? `Jumlah Setakat ${latestMonthLabel} ${activeYear}`
+                  : `Jumlah Tahun ${activeYear}`}
               </span>
               <p className="text-base sm:text-lg font-black text-slate-900 font-mono mt-1 truncate">
                 {formatRM(summaryTotal)}
@@ -320,7 +330,7 @@ export default function BankTunaiMonthlyChart({
                         <div className="font-extrabold text-slate-100 border-b border-slate-700 pb-1">
                           {row.bulanPenuh} {activeYear}
                           <span className="text-[10px] font-normal text-slate-400 ml-1.5">
-                            (Baki Akhir Bulan)
+                            {isOpeningOnly ? `(Bawa dari 31.12.${activeYear - 1})` : '(Baki Akhir Bulan)'}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-4">
@@ -401,6 +411,11 @@ export default function BankTunaiMonthlyChart({
                   <tr key={row.bulan} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-5 py-2.5 font-sans font-bold text-slate-800">
                       {row.bulanPenuh} {activeYear}
+                      {isOpeningOnly && (
+                        <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[9px] font-extrabold text-emerald-700 uppercase">
+                          Auto dari 31.12.{activeYear - 1}
+                        </span>
+                      )}
                     </td>
                     <td className={`px-5 py-2.5 text-right font-bold ${(row.bank ?? 0) < 0 ? 'text-rose-600' : 'text-blue-700'}`}>
                       {formatRM(row.bank ?? 0)}

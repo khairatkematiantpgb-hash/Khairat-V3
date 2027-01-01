@@ -103,8 +103,17 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
     return SHORT_NAMES[acc] || acc;
   };
 
+  const getTodayIso = () => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  const currentCalendarYear = new Date().getFullYear();
+
   // Form states
-  const [tarikh, setTarikh] = useState('2026-06-20');
+  const [tarikh, setTarikh] = useState(getTodayIso);
   const [kenyataan, setKenyataan] = useState('');
   const [kategoriAkaun, setKategoriAkaun] = useState(ACCOUNTS_LIST[4]); // Defaults to Tunai
   const [jenisTransaksi, setJenisTransaksi] = useState<'masuk' | 'keluar'>('masuk');
@@ -118,9 +127,9 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
   // Search/Filter states
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMode, setFilterMode] = useState<'year' | 'range'>('year');
-  const [selectedYearFilter, setSelectedYearFilter] = useState('2026');
-  const [dateRangeStart, setDateRangeStart] = useState<string>('2026-09-16');
-  const [dateRangeEnd, setDateRangeEnd] = useState<string>('2026-09-19');
+  const [selectedYearFilter, setSelectedYearFilter] = useState(String(currentCalendarYear));
+  const [dateRangeStart, setDateRangeStart] = useState<string>(`${currentCalendarYear}-01-01`);
+  const [dateRangeEnd, setDateRangeEnd] = useState<string>(`${currentCalendarYear}-12-31`);
 
   // PRINT PREVIEW OVERLAY STATE
   const [isPrinting, setIsPrinting] = useState(false);
@@ -228,6 +237,7 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
         };
       };
       originalTxs: KewanganTransaction[];
+      isAutoCarryForward?: boolean;
     }> = [];
 
     // Synthesize Opening Balance Row if in custom date range with a startDate
@@ -319,6 +329,79 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
       });
     });
 
+    // Auto-carry forward closing balance from 31.12.(Y-1) to 01.01.Y for every subsequent year (no double-counting!)
+    if (!isRangeActive && sorted.length > 0) {
+      const txYearNumbers: number[] = [];
+      const yearsWithManualOpening = new Set<number>();
+
+      sorted.forEach(tx => {
+        const iso = normalizeToIsoDate(tx.tarikh);
+        const yNum = parseInt(iso.split('-')[0], 10);
+        if (!isNaN(yNum) && yNum >= 2000) {
+          txYearNumbers.push(yNum);
+          if (String(tx.kenyataan || '').trim().toLowerCase().startsWith('baki pada 1 jan')) {
+            yearsWithManualOpening.add(yNum);
+          }
+        }
+      });
+
+      if (txYearNumbers.length > 0) {
+        const earliestYear = Math.min(...txYearNumbers);
+        const targetYearMax = Math.max(...txYearNumbers, currentCalendarYear);
+        const selectedYearNum = parseInt(selectedYearFilter, 10);
+        const upperYear = !isNaN(selectedYearNum) && selectedYearNum > targetYearMax ? selectedYearNum : targetYearMax;
+
+        for (let y = earliestYear + 1; y <= upperYear; y++) {
+          if (yearsWithManualOpening.has(y)) continue;
+
+          const cutoffDate = `${y}-01-01`;
+          const carryBalances: { [key: string]: number } = {};
+          ACCOUNTS_LIST.forEach(acc => {
+            carryBalances[acc] = 0;
+          });
+
+          sorted.forEach(tx => {
+            const txDate = normalizeToIsoDate(tx.tarikh);
+            if (txDate && txDate < cutoffDate) {
+              if (tx.jenisTransaksi === 'masuk') {
+                carryBalances[tx.kategoriAkaun] = (carryBalances[tx.kategoriAkaun] || 0) + tx.amaun;
+              } else if (tx.jenisTransaksi === 'keluar') {
+                carryBalances[tx.kategoriAkaun] = (carryBalances[tx.kategoriAkaun] || 0) - tx.amaun;
+              }
+            }
+          });
+
+          const accountsDataCarry: {
+            [kategori: string]: {
+              masuk?: number;
+              keluar?: number;
+              baki: number;
+              hasTx: boolean;
+              isBakiAwal: boolean;
+            };
+          } = {};
+
+          ACCOUNTS_LIST.forEach(acc => {
+            accountsDataCarry[acc] = {
+              masuk: undefined,
+              keluar: undefined,
+              baki: Number((carryBalances[acc] || 0).toFixed(2)),
+              hasTx: true,
+              isBakiAwal: true
+            };
+          });
+
+          displayRows.push({
+            tarikh: `${y}-01-01`,
+            kenyataan: `Baki pada 1 Jan ${y} (Bawa dari 31.12.${y - 1})`,
+            accountsData: accountsDataCarry,
+            originalTxs: [],
+            isAutoCarryForward: true
+          });
+        }
+      }
+    }
+
     // Sort the display rows chronologically
     displayRows.sort((a, b) => {
       const dateA = normalizeToIsoDate(a.tarikh);
@@ -345,7 +428,7 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
       openingBalances,
       isRangeActive
     };
-  }, [transactions, filterMode, dateRangeStart, dateRangeEnd]);
+  }, [transactions, filterMode, dateRangeStart, dateRangeEnd, selectedYearFilter, currentCalendarYear]);
 
   // Calculate the grand total of all current balances
   const totalBalance = useMemo(() => {
@@ -359,26 +442,6 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
     return bankBal + tunaiBal;
   }, [processedData.finalBalances]);
 
-  // Apply Search and Year Filters
-  const filteredDisplayRows = useMemo(() => {
-    return processedData.displayRows.filter(row => {
-      // Filter by Search Keyword
-      const matchesSearch = row.kenyataan.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                            row.tarikh.includes(searchTerm) ||
-                            normalizeToIsoDate(row.tarikh).includes(searchTerm);
-      
-      // Filter by Year ONLY when in Year mode
-      let matchesYear = true;
-      if (filterMode === 'year' && selectedYearFilter && selectedYearFilter !== 'semua') {
-        const iso = normalizeToIsoDate(row.tarikh);
-        const rowYear = iso.split('-')[0];
-        matchesYear = rowYear === selectedYearFilter;
-      }
-
-      return matchesSearch && matchesYear;
-    });
-  }, [processedData.displayRows, searchTerm, filterMode, selectedYearFilter]);
-
   // Unique years list for filter dropdown
   const yearsList = useMemo(() => {
     const years = new Set<string>();
@@ -391,10 +454,36 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
         }
       } catch (e) {}
     });
-    // Ensure 2026 is always there
+    // Ensure 2026 and current calendar year (e.g. 2027) are always available
     years.add('2026');
+    years.add(String(currentCalendarYear));
     return Array.from(years).sort((a, b) => b.localeCompare(a));
-  }, [transactions]);
+  }, [transactions, currentCalendarYear]);
+
+  // Apply Search and Year Filters
+  const effectiveYearFilter =
+    selectedYearFilter !== 'semua' && !yearsList.includes(selectedYearFilter)
+      ? 'semua'
+      : selectedYearFilter;
+
+  const filteredDisplayRows = useMemo(() => {
+    return processedData.displayRows.filter(row => {
+      // Filter by Search Keyword
+      const matchesSearch = row.kenyataan.toLowerCase().includes(searchTerm.toLowerCase()) || 
+                            row.tarikh.includes(searchTerm) ||
+                            normalizeToIsoDate(row.tarikh).includes(searchTerm);
+      
+      // Filter by Year ONLY when in Year mode
+      let matchesYear = true;
+      if (filterMode === 'year' && effectiveYearFilter && effectiveYearFilter !== 'semua') {
+        const iso = normalizeToIsoDate(row.tarikh);
+        const rowYear = iso.split('-')[0];
+        matchesYear = rowYear === effectiveYearFilter;
+      }
+
+      return matchesSearch && matchesYear;
+    });
+  }, [processedData.displayRows, searchTerm, filterMode, effectiveYearFilter]);
 
   // Totals for printed statement
   const { totalPeriodMasuk, totalPeriodKeluar } = useMemo(() => {
@@ -554,15 +643,27 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
     const tYear = parseInt(isoTarikh.split('-')[0], 10) || new Date(tarikh).getFullYear();
     const cleanKenyataan = kenyataan.trim();
 
-    // Check custom instruction rules: "Kenyataan pertama untuk setiap tahun mestilah bermula dengan 'Baki pada 1 Jan [Tahun Tersebut]'"
-    // Compare with transactions excluding the one being edited
-    const yearTxs = transactions.filter(t => {
+    // Auto-rollover guard: starting from the year after the earliest recorded year (e.g., 2027+),
+    // the 1 Jan opening balance is carried forward automatically from 31 Dec of the previous year.
+    const priorYearTxs = transactions.filter(t => {
       const y = parseInt(normalizeToIsoDate(t.tarikh).split('-')[0], 10);
-      return y === tYear && t.id !== editingTransactionId;
+      return !isNaN(y) && y < tYear && t.id !== editingTransactionId;
     });
-    if (yearTxs.length === 0) {
-      const lowerKenyataan = cleanKenyataan.toLowerCase();
-      if (!lowerKenyataan.startsWith('baki pada 1 jan')) {
+    const hasPriorYearData = priorYearTxs.length > 0;
+    const lowerKenyataan = cleanKenyataan.toLowerCase();
+
+    if (hasPriorYearData) {
+      // Prevent manual duplicate "Baki pada 1 Jan" entries that would double-count carried-forward balances
+      if (!editingTransactionId && lowerKenyataan.startsWith('baki pada 1 jan')) {
+        setFormError(`Baki pada 1 Jan ${tYear} telah direkod secara automatik daripada baki akhir 31.12.${tYear - 1}. Anda tidak perlu memasukkan transaksi 'Baki pada 1 Jan' secara manual bagi mengelakkan pengiraan berganda — teruskan daftar transaksi baharu tahun ${tYear}.`);
+        return;
+      }
+    } else {
+      const yearTxs = transactions.filter(t => {
+        const y = parseInt(normalizeToIsoDate(t.tarikh).split('-')[0], 10);
+        return y === tYear && t.id !== editingTransactionId;
+      });
+      if (yearTxs.length === 0 && !lowerKenyataan.startsWith('baki pada 1 jan')) {
         setFormError(`Sila ambil perhatian: Transaksi pertama untuk tahun ${tYear} mestilah 'Baki pada 1 Jan ${tYear}' bagi menetapkan baki pembukaan akaun.`);
         return;
       }
@@ -949,10 +1050,10 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
                   className="w-full p-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 resize-none font-medium text-slate-850"
                   required
                 />
-                <div className="mt-1 bg-amber-50/70 border border-amber-200/50 p-2 rounded-lg flex items-start gap-1.5">
-                  <Info className="h-3 w-3 text-amber-600 shrink-0 mt-0.5" />
-                  <p className="text-[9px] text-amber-800 leading-normal">
-                    <strong>Syarat khas:</strong> Kenyataan pertama setiap tahun baru mesti bermula dengan perkataan <span className="font-mono font-bold bg-amber-100 px-1 rounded">Baki pada 1 Jan</span> untuk menetapkan baki baki pembukaan akaun.
+                <div className="mt-1 bg-emerald-50/70 border border-emerald-200/70 p-2 rounded-lg flex items-start gap-1.5">
+                  <Info className="h-3 w-3 text-emerald-700 shrink-0 mt-0.5" />
+                  <p className="text-[9.5px] text-emerald-900 leading-normal">
+                    <strong>Bawa Hadapan Automatik:</strong> Setiap awal tahun baharu (mulai <span className="font-mono font-bold">01/01/2027</span>), baki akhir pada <span className="font-mono font-bold">31/12</span> tahun sebelumnya dicatat secara automatik. Anda boleh terus mendaftar transaksi baharu tanpa memasukkan &quot;Baki pada 1 Jan&quot; secara manual.
                   </p>
                 </div>
               </div>
@@ -1226,7 +1327,7 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
               <div className="flex items-center gap-2 shrink-0">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tahun:</span>
                 <select
-                  value={selectedYearFilter}
+                  value={effectiveYearFilter}
                   onChange={(e) => setSelectedYearFilter(e.target.value)}
                   className="text-xs bg-slate-50 border border-slate-200 p-1.5 px-3 rounded-md focus:outline-none shadow-3xs font-bold text-slate-700"
                 >
@@ -1290,6 +1391,17 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
                     title="Sepanjang Tahun 2026"
                   >
                     Tahun 2026
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDateRangeStart('2027-01-01');
+                      setDateRangeEnd('2027-12-31');
+                    }}
+                    className="text-[10px] font-bold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded px-1.5 py-1 transition cursor-pointer"
+                    title="Sepanjang Tahun 2027"
+                  >
+                    Tahun 2027
                   </button>
                 </div>
               </div>
@@ -1372,7 +1484,12 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
                       <td className="px-2.5 py-3 text-center font-mono text-slate-400 border-r border-slate-100">{rowIdx + 1}</td>
                       <td className="px-2 py-3 text-center font-mono font-bold text-slate-600 border-r border-slate-100">{parsedDate}</td>
                       <td className="px-4 py-3 text-left font-sans font-extrabold text-slate-800 leading-normal border-r border-slate-100">
-                        {row.kenyataan}
+                        <span>{row.kenyataan}</span>
+                        {row.isAutoCarryForward && (
+                          <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase tracking-wider align-middle">
+                            Auto
+                          </span>
+                        )}
                       </td>
                       
                       {/* 5 Accounts Columns Render */}
@@ -1403,38 +1520,47 @@ export default function PenyataKiraKira({ state, onChangeState, currentRole }: P
                       {/* Action column */}
                       {currentRole === 'admin' && (
                         <td className="px-2.5 py-2 text-center align-middle bg-slate-50 border-l border-slate-200">
-                          <div className="flex flex-col gap-1.5 items-center justify-center">
-                            {row.originalTxs.map((otx) => (
-                              <div 
-                                key={otx.id} 
-                                className={`flex items-center gap-1.5 border rounded-lg p-1 bg-white shadow-3xs hover:shadow-2xs transition-all ${
-                                  editingTransactionId === otx.id ? 'border-amber-400 ring-2 ring-amber-250 bg-amber-50/50' : 'border-slate-150'
-                                }`}
-                              >
-                                {/* Edit button */}
-                                <button
-                                  onClick={() => handleStartEdit(otx)}
-                                  className={`p-1 rounded transition-colors cursor-pointer ${
-                                    editingTransactionId === otx.id 
-                                      ? 'bg-amber-100 text-amber-800' 
-                                      : 'hover:bg-amber-50 text-amber-650'
+                          {row.isAutoCarryForward ? (
+                            <span
+                              className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-black uppercase"
+                              title="Dijana secara automatik daripada baki akhir 31 Disember tahun sebelumnya"
+                            >
+                              Auto
+                            </span>
+                          ) : (
+                            <div className="flex flex-col gap-1.5 items-center justify-center">
+                              {row.originalTxs.map((otx) => (
+                                <div 
+                                  key={otx.id} 
+                                  className={`flex items-center gap-1.5 border rounded-lg p-1 bg-white shadow-3xs hover:shadow-2xs transition-all ${
+                                    editingTransactionId === otx.id ? 'border-amber-400 ring-2 ring-amber-250 bg-amber-50/50' : 'border-slate-150'
                                   }`}
-                                  title={`Kemaskini pergerakan ${getAccountDisplayName(otx.kategoriAkaun)} - RM ${formatCur(otx.amaun)}`}
                                 >
-                                  <Pencil className="h-3.2 w-3.2" />
-                                </button>
-                                
-                                {/* Delete button */}
-                                <button
-                                  onClick={() => setDeletingTransaction(otx)}
-                                  className="p-1 hover:bg-rose-50 text-rose-500 rounded transition-colors cursor-pointer"
-                                  title={`Padam pergerakan ${getAccountDisplayName(otx.kategoriAkaun)} - RM ${formatCur(otx.amaun)}`}
-                                >
-                                  <Trash2 className="h-3.2 w-3.2" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
+                                  {/* Edit button */}
+                                  <button
+                                    onClick={() => handleStartEdit(otx)}
+                                    className={`p-1 rounded transition-colors cursor-pointer ${
+                                      editingTransactionId === otx.id 
+                                        ? 'bg-amber-100 text-amber-800' 
+                                        : 'hover:bg-amber-50 text-amber-650'
+                                    }`}
+                                    title={`Kemaskini pergerakan ${getAccountDisplayName(otx.kategoriAkaun)} - RM ${formatCur(otx.amaun)}`}
+                                  >
+                                    <Pencil className="h-3.2 w-3.2" />
+                                  </button>
+                                  
+                                  {/* Delete button */}
+                                  <button
+                                    onClick={() => setDeletingTransaction(otx)}
+                                    className="p-1 hover:bg-rose-50 text-rose-500 rounded transition-colors cursor-pointer"
+                                    title={`Padam pergerakan ${getAccountDisplayName(otx.kategoriAkaun)} - RM ${formatCur(otx.amaun)}`}
+                                  >
+                                    <Trash2 className="h-3.2 w-3.2" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </td>
                       )}
                     </tr>
